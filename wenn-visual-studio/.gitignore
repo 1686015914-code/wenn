@@ -1,0 +1,14 @@
+private/
+exports/
+.agents/
+__pycache__/
+*.jpeg
+*.jpg
+*.heic
+*.png
+*.webp
+*.tif
+*.tiff
+*.psd
+*.dng
+.env
