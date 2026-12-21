@@ -1,0 +1,79 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: blob:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>脉络 · Wenn</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#eae9e5;color:#252825;font:14px system-ui;display:grid;grid-template-columns:1fr 336px;min-height:100vh}
+main{display:grid;place-items:center;position:relative;padding:20px;min-width:0}canvas{display:block;touch-action:none;max-width:100%;max-height:calc(100vh - 40px);box-shadow:0 6px 24px #272c321c}
+aside{background:#faf9f6;padding:28px;align-self:stretch}h1{font:normal 30px Georgia,serif;margin:0 0 18px}small{float:right;font:italic 19px Georgia;padding-top:10px}p{line-height:1.65;font-size:13px;color:#59605d}
+button,.pick{background:transparent;cursor:pointer;border:1px solid #ccceca;padding:10px 9px;border-radius:5px;color:inherit;font:inherit;text-align:center}button:disabled{opacity:.4}button:hover,.pick:hover{border-color:#39483d}.row{display:flex;gap:6px;margin:10px 0}.row>*{flex:1}input{accent-color:#245743;margin:0}input[type=file]{display:none}hr{border:none;border-top:1px solid #dddfda;margin:21px 0}
+.range{display:grid;grid-template-columns:56px 1fr 45px;gap:7px;margin:14px 0;align-items:center;font-size:13px}output{text-align:right;font-variant-numeric:tabular-nums}input[type=range]{width:100%}
+.on,#save,.dark{background:#234c3e;color:white;border-color:#234c3e}#save{width:100%;margin:16px 0 4px;padding:12px}#status{font-size:12px;color:#55675d}#empty{position:absolute;font-size:16px;pointer-events:none}
+@media(max-width:740px){body{display:block}main{padding:10px;min-height:30vh}canvas{max-height:49vh}aside{padding:16px 20px}h1{font-size:23px;margin:0}hr{margin:10px 0}.range{margin:11px 0}}
+</style>
+<main><canvas width="600" height="800"></canvas><div id="empty">先选择一张底图</div></main>
+<aside><h1><small>Wenn</small>脉络</h1>
+<div class="row"><label class="pick" id="baseLabel"><span>选择底图</span><input id="base" type="file" accept="image/*"></label><label class="pick dark">导入拼片照片<input id="photos" type="file" multiple accept="image/*"></label></div>
+<p>选一张照片可铺满五片，也可一次选多张。点击画面中的拼片，再拖动调整位置。</p>
+<div class="row" id="tabs"></div>
+<div class="row"><button id="move" class="on">移动拼片</button><button id="pan">移动片内照片</button></div>
+<div id="sliders"></div>
+<div class="row"><label class="pick">替换这片<input id="single" type="file" accept="image/*"></label><button id="hide">隐藏这片</button><button id="reset">复位这片</button></div>
+<hr><label><input id="guide" type="checkbox" checked> 显示对位框</label>
+<button id="save" disabled>导出 PNG</button><div id="status" role="status"></div>
+<p>照片仅在浏览器内处理。导出时自动去掉对位框。刷新或关闭页面会清空修改。</p></aside>
+<script>
+const $=s=>document.querySelector(s), cv=$('canvas'), g=cv.getContext('2d'), base=new Image();
+const initial=[[.444,.754,22,-34,56],[.581,.629,13,-63,75],[.162,.502,14,11,86],[.716,.279,17,12,83],[.282,.139,12,16,69]];
+function layout(i){let [x,y,w,a,h]=initial[i];return {x,y,w,a,h,z:1.25,r:0,dx:0,dy:0,show:true,img:null}}
+let parts=initial.map((_,i)=>layout(i)), index=0,pan=false,drag=null,ready=false;
+const controls=[['w','片宽',4,48,'%'],['h','高宽比',30,180,'%'],['a','倾斜',-180,180,'°'],['z','放大',1,5,'×',.05],['r','转照片',-180,180,'°']];
+for(let [key,label,min,max,unit,step] of controls){
+ let line=document.createElement('label');line.className='range';line.innerHTML=label+'<input type="range" min="'+min+'" max="'+max+'" step="'+(step||1)+'" id="'+key+'"><output></output>';$('#sliders').append(line);
+ line.querySelector('input').oninput=e=>{parts[index][key]=+e.target.value;refresh()}
+}
+parts.forEach((p,i)=>{let b=document.createElement('button');b.textContent=i+1;b.onclick=()=>{index=i;refresh()};$('#tabs').append(b)})
+function refresh(){
+ let p=parts[index];for(let [key,,,,unit] of controls){let e=$('#'+key);e.value=p[key];e.nextElementSibling.value=p[key]+unit}
+ Array.from($('#tabs').children).forEach((b,i)=>{b.className=i==index?'on':'';b.style.opacity=parts[i].show?1:.45});
+ $('#hide').textContent=p.show?'隐藏这片':'显示这片';$('#move').className=pan?'':'on';$('#pan').className=pan?'on':'';
+ let n=parts.filter(q=>q.show&&q.img).length;$('#save').disabled=!ready||!n;
+ $('#status').textContent=ready?cv.width+' × '+cv.height+' px　已放入 '+n+' 片':'支持浏览器可读取的 JPG、PNG 等照片';
+ draw()
+}
+const rad=a=>a*Math.PI/180, clamp=(x,a,b)=>Math.min(b,Math.max(a,x));
+function draw(clean=false){
+ let W=cv.width,H=cv.height;g.clearRect(0,0,W,H);if(!ready)return;g.drawImage(base,0,0,W,H);
+ parts.forEach((p,i)=>{
+ if(!p.show)return;let w=W*p.w/100,h=w*p.h/100;
+ g.save();g.translate(W*p.x,H*p.y);g.rotate(rad(p.a));g.beginPath();g.rect(-w/2,-h/2,w,h);
+ if(p.img){
+ let t=rad(p.r),c=Math.abs(Math.cos(t)),s=Math.abs(Math.sin(t)),u=w*c+h*s,v=w*s+h*c;
+ let sc=Math.max(u/p.img.width,v/p.img.height)*p.z,iw=p.img.width*sc,ih=p.img.height*sc;
+ p.dx=clamp(p.dx,(u-iw)/2,(iw-u)/2);p.dy=clamp(p.dy,(v-ih)/2,(ih-v)/2);
+ g.save();g.clip();g.rotate(t);g.drawImage(p.img,p.dx-iw/2,p.dy-ih/2,iw,ih);g.restore()
+ }
+ if(!clean&&$('#guide').checked){
+ if(!p.img){g.fillStyle='#fff4df40';g.fill()}
+ g.strokeStyle=i==index?'#ffce72':'white';g.lineWidth=W*(i===index?.004:.0018);if(i!==index)g.setLineDash([W*.007,W*.004]);g.stroke();
+ g.fillStyle=g.strokeStyle;let d=W*.036;g.fillRect(-w/2,-h/2,d,d);g.fillStyle='#1c302e';g.font='bold '+W*.023+'px sans-serif';g.textAlign='center';g.textBaseline='middle';g.fillText(i+1,(d-w)/2,(d-h)/2)
+ }g.restore()
+ })
+}
+function pos(e){let r=cv.getBoundingClientRect();return [(e.clientX-r.left)*cv.width/r.width,(e.clientY-r.top)*cv.height/r.height]}
+function inverse(x,y,a){let c=Math.cos(rad(a)),s=Math.sin(rad(a));return [x*c+y*s,y*c-x*s]}
+cv.onpointerdown=e=>{let [x,y]=pos(e);let order=[index,...[4,3,2,1,0].filter(i=>i!==index)];for(let i of order){let p=parts[i],[dx,dy]=inverse(x-p.x*cv.width,y-p.y*cv.height,p.a);
+ if(p.show&&Math.abs(dx)<=cv.width*p.w/200&&Math.abs(dy)<=cv.width*p.w*p.h/20000){index=i;drag=[x,y];cv.setPointerCapture(e.pointerId);refresh();break}}};
+cv.onpointermove=e=>{if(!drag)return;let [x,y]=pos(e),p=parts[index],u=x-drag[0],v=y-drag[1];drag=[x,y];if(pan){let [dx,dy]=inverse(u,v,p.r+p.a);p.dx+=dx;p.dy+=dy}else{p.x=clamp(p.x+u/cv.width,0,1);p.y=clamp(p.y+v/cv.height,0,1)}draw()};
+cv.onlostpointercapture=cv.onpointerup=cv.onpointercancel=()=>drag=null;
+$('#pan').onclick=()=>{pan=true;refresh()};$('#move').onclick=()=>{pan=false;refresh()};
+$('#hide').onclick=()=>{parts[index].show=!parts[index].show;refresh()};$('#reset').onclick=()=>{parts[index]={...layout(index),img:parts[index].img};refresh()};
+$('#guide').onchange=refresh;
+function attach(id,fn){$(id).onchange=async e=>{let files=[...e.target.files].slice(0,5);e.target.value='';if(!files.length)return;try{let imgs=await Promise.all(files.map(async f=>{let img=new Image(),url=URL.createObjectURL(f);img.src=url;try{await img.decode();return img}finally{URL.revokeObjectURL(url)}}));fn(imgs);refresh()}catch{$('#status').textContent='无法读取，请改用 JPG 或 PNG。'}}}
+function setBase(img){base.src=img.src}
+base.onload=()=>{let scale=Math.min(1,4096/Math.max(base.width,base.height));cv.width=Math.round(base.width*scale);cv.height=Math.round(base.height*scale);ready=true;$('#empty').hidden=true;$('#baseLabel span').textContent='更换底图';refresh()};
+$('#base').onchange=e=>{let file=e.target.files[0];if(!file)return;let reader=new FileReader();reader.onload=()=>setBase({src:reader.result});reader.readAsDataURL(file);e.target.value=''};
+attach('#photos',imgs=>parts.forEach((p,i)=>Object.assign(p,{img:imgs[i%imgs.length],dx:0,dy:0,show:true})));
+attach('#single',imgs=>Object.assign(parts[index],{img:imgs[0],dx:0,dy:0,show:true}));
+$('#save').onclick=()=>{draw(true);cv.toBlob(b=>{if(!b)return;let a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='veins.png';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000)});draw()};
+const embedded='';if(embedded)base.src=embedded;refresh()
+</script></html>
